@@ -28,6 +28,8 @@ import {
 export default function BomManagerPage() {
   const [rows, setRows] = useState<BomAnalysisRow[]>([]);
   const [fileName, setFileName] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isParsing, setIsParsing] = useState(false);
   const [selectedPart, setSelectedPart] = useState<ElectronicPart | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -35,13 +37,31 @@ export default function BomManagerPage() {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    const parsed = await parseBomFile(file);
-    setRows(parsed);
-    setFileName(file.name);
-    e.target.value = "";
+    setErrorMsg(null);
+    setIsParsing(true);
+    try {
+      const parsed = await parseBomFile(file);
+      if (parsed.length === 0) {
+        setErrorMsg(
+          `Không đọc được dòng dữ liệu nào từ "${file.name}". Hãy kiểm tra file có cột MPN / Part Number và dữ liệu không bị trống.`
+        );
+      } else {
+        setRows(parsed);
+        setFileName(file.name);
+      }
+    } catch (err) {
+      console.error(err);
+      setErrorMsg(
+        `Lỗi khi đọc file "${file.name}". Vui lòng thử lưu lại dưới dạng .xlsx hoặc .csv rồi tải lại.`
+      );
+    } finally {
+      setIsParsing(false);
+      e.target.value = "";
+    }
   };
 
   const handleUseSampleBom = () => {
+    setErrorMsg(null);
     setRows(parseBomCsv(SAMPLE_BOM_CSV));
     setFileName("sample-controller-board-bom.csv");
   };
@@ -186,6 +206,23 @@ export default function BomManagerPage() {
       </section>
 
       <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
+        {errorMsg && (
+          <div className="flex items-center justify-between rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+            <span>{errorMsg}</span>
+            <button
+              type="button"
+              onClick={() => setErrorMsg(null)}
+              className="ml-4 text-xs font-semibold underline"
+            >
+              Đóng
+            </button>
+          </div>
+        )}
+        {isParsing && (
+          <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-medium text-blue-800">
+            Đang phân tích file BOM...
+          </div>
+        )}
         {rows.length === 0 ? (
           <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-white px-6 py-16 text-center shadow-sm">
             <div className="flex h-14 w-14 items-center justify-center rounded-full bg-navy-50 text-navy-900">
