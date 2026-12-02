@@ -23,8 +23,10 @@ export interface ElectronicPart {
   LifecycleStatus: LifecycleStatus;
   RoHS: RoHSStatus;
   LeadTimeWeeks: number;
-  RiskScore: number; // 1 (Lowest Risk) - 10 (Highest Risk)
+  RiskScore: number;
   StockCount: number;
-  UnitPrice: number; // USD
+  UnitPrice: number;
   CrossReferences: CrossReference[];
+  sourceProvider?: string;
+  datasheetUrl?: string;
 }
