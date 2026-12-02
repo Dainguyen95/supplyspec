@@ -8,9 +8,11 @@ import { LifecycleBadge } from "@/components/LifecycleBadge";
 import { RiskBadge } from "@/components/RiskBadge";
 import { PartDetailDrawer } from "@/components/PartDetailDrawer";
 import {
-  BomAnalysisRow,
-  parseBomCsv,
-  parseBomFile,
+  analyzeBomWithMapping,
+  BomColumnMapping,
+  parseBomCsvSheet,
+  parseBomFileToSheet,
+  ParsedBomSheet,
   SAMPLE_BOM_CSV,
 } from "@/lib/bomParser";
 import { ElectronicPart } from "@/types/part";
@@ -23,15 +25,22 @@ import {
   CheckCircle2,
   GitCompare,
   HelpCircle,
+  Columns3,
 } from "lucide-react";
 
 export default function BomManagerPage() {
-  const [rows, setRows] = useState<BomAnalysisRow[]>([]);
+  const [sheet, setSheet] = useState<ParsedBomSheet | null>(null);
+  const [mapping, setMapping] = useState<BomColumnMapping | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isParsing, setIsParsing] = useState(false);
   const [selectedPart, setSelectedPart] = useState<ElectronicPart | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const rows = useMemo(() => {
+    if (!sheet || !mapping) return [];
+    return analyzeBomWithMapping(sheet, mapping);
+  }, [sheet, mapping]);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -40,13 +49,14 @@ export default function BomManagerPage() {
     setErrorMsg(null);
     setIsParsing(true);
     try {
-      const parsed = await parseBomFile(file);
-      if (parsed.length === 0) {
+      const detected = await parseBomFileToSheet(file);
+      if (!detected || detected.dataRows.length === 0) {
         setErrorMsg(
-          `Không đọc được dòng dữ liệu nào từ "${file.name}". Hãy kiểm tra file có cột MPN / Part Number và dữ liệu không bị trống.`
+          `Không đọc được dòng dữ liệu nào từ "${file.name}". Hãy kiểm tra file có dữ liệu BOM không bị trống.`
         );
       } else {
-        setRows(parsed);
+        setSheet(detected);
+        setMapping(detected.mapping);
         setFileName(file.name);
       }
     } catch (err) {
@@ -62,8 +72,12 @@ export default function BomManagerPage() {
 
   const handleUseSampleBom = () => {
     setErrorMsg(null);
-    setRows(parseBomCsv(SAMPLE_BOM_CSV));
-    setFileName("sample-controller-board-bom.csv");
+    const detected = parseBomCsvSheet(SAMPLE_BOM_CSV);
+    if (detected) {
+      setSheet(detected);
+      setMapping(detected.mapping);
+      setFileName("sample-controller-board-bom.csv");
+    }
   };
 
   const summary = useMemo(() => {
@@ -114,7 +128,7 @@ export default function BomManagerPage() {
         r.inputMpn,
         r.quantity,
         p ? "Matched" : "Not Found",
-        p ? p.Manufacturer : "-",
+        p ? p.Manufacturer : r.inputMfg || "-",
         r.status,
         p ? p.RoHS : "-",
         p ? p.RiskScore : "-",
@@ -262,6 +276,110 @@ export default function BomManagerPage() {
           </div>
         ) : (
           <>
+            {sheet && mapping && (
+              <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-navy-900">
+                    <Columns3 className="h-4 w-4 text-blue-600" />
+                    <span>Ánh xạ cột BOM (Column Mapping):</span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <label className="flex flex-col gap-1 text-xs">
+                      <span className="font-semibold text-slate-600">
+                        Cột MPN *
+                      </span>
+                      <select
+                        value={mapping.mpnCol}
+                        onChange={(e) =>
+                          setMapping({
+                            ...mapping,
+                            mpnCol: Number(e.target.value),
+                          })
+                        }
+                        className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-navy-900 focus:border-blue-500 focus:outline-none"
+                      >
+                        {sheet.headers.map((h, i) => (
+                          <option key={i} value={i}>
+                            {h}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="flex flex-col gap-1 text-xs">
+                      <span className="font-semibold text-slate-600">
+                        Cột Hãng (Mfg)
+                      </span>
+                      <select
+                        value={mapping.mfgCol}
+                        onChange={(e) =>
+                          setMapping({
+                            ...mapping,
+                            mfgCol: Number(e.target.value),
+                          })
+                        }
+                        className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-700 focus:border-blue-500 focus:outline-none"
+                      >
+                        <option value={-1}>-- Không chọn --</option>
+                        {sheet.headers.map((h, i) => (
+                          <option key={i} value={i}>
+                            {h}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="flex flex-col gap-1 text-xs">
+                      <span className="font-semibold text-slate-600">
+                        Cột Designator
+                      </span>
+                      <select
+                        value={mapping.designatorCol}
+                        onChange={(e) =>
+                          setMapping({
+                            ...mapping,
+                            designatorCol: Number(e.target.value),
+                          })
+                        }
+                        className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-700 focus:border-blue-500 focus:outline-none"
+                      >
+                        <option value={-1}>-- Không chọn --</option>
+                        {sheet.headers.map((h, i) => (
+                          <option key={i} value={i}>
+                            {h}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="flex flex-col gap-1 text-xs">
+                      <span className="font-semibold text-slate-600">
+                        Cột Quantity
+                      </span>
+                      <select
+                        value={mapping.qtyCol}
+                        onChange={(e) =>
+                          setMapping({
+                            ...mapping,
+                            qtyCol: Number(e.target.value),
+                          })
+                        }
+                        className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-700 focus:border-blue-500 focus:outline-none"
+                      >
+                        <option value={-1}>-- Mặc định 1 --</option>
+                        {sheet.headers.map((h, i) => (
+                          <option key={i} value={i}>
+                            {h}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
               <div className="lg:col-span-2">
                 <BomLifecyclePieChart rows={rows} />
@@ -384,7 +502,9 @@ export default function BomManagerPage() {
                             {row.quantity}
                           </td>
                           <td className="px-4 py-3.5 text-xs text-slate-600">
-                            {part ? part.Manufacturer : "Không có trong CSDL"}
+                            {part
+                              ? part.Manufacturer
+                              : row.inputMfg || "Không có trong CSDL"}
                           </td>
                           <td className="px-4 py-3.5">
                             {part ? (
