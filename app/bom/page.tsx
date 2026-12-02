@@ -10,6 +10,7 @@ import { PartDetailDrawer } from "@/components/PartDetailDrawer";
 import {
   BomAnalysisRow,
   parseBomCsv,
+  parseBomFile,
   SAMPLE_BOM_CSV,
 } from "@/lib/bomParser";
 import { ElectronicPart } from "@/types/part";
@@ -30,17 +31,14 @@ export default function BomManagerPage() {
   const [selectedPart, setSelectedPart] = useState<ElectronicPart | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const text = String(event.target?.result ?? "");
-      setRows(parseBomCsv(text));
-      setFileName(file.name);
-    };
-    reader.readAsText(file);
+    const parsed = await parseBomFile(file);
+    setRows(parsed);
+    setFileName(file.name);
+    e.target.value = "";
   };
 
   const handleUseSampleBom = () => {
@@ -131,7 +129,6 @@ export default function BomManagerPage() {
     <div className="min-h-screen bg-slate-50">
       <Header />
 
-      {/* Top Navy Banner */}
       <section className="border-b border-navy-800 bg-navy-900 px-4 py-8 text-white sm:px-6 lg:px-8">
         <div className="mx-auto flex max-w-7xl flex-col gap-5 md:flex-row md:items-center md:justify-between">
           <div>
@@ -143,8 +140,8 @@ export default function BomManagerPage() {
               BOM Manager
             </h1>
             <p className="mt-1 text-sm text-slate-300">
-              Tải lên file BOM (.csv) để tự động đối chiếu MPN, phát hiện linh
-              kiện EOL/Obsolete và gợi ý mã thay thế.
+              Tải lên file BOM Excel (.xlsx, .xls) hoặc .csv để tự động đối
+              chiếu MPN, phát hiện linh kiện EOL/Obsolete và gợi ý mã thay thế.
             </p>
           </div>
 
@@ -152,7 +149,7 @@ export default function BomManagerPage() {
             <input
               ref={fileInputRef}
               type="file"
-              accept=".csv"
+              accept=".csv,.xlsx,.xls"
               onChange={handleFileUpload}
               className="hidden"
             />
@@ -162,7 +159,7 @@ export default function BomManagerPage() {
               className="inline-flex items-center gap-2 rounded-lg border border-slate-500 bg-navy-800 px-4 py-2.5 text-xs font-semibold text-white transition hover:border-blue-400 hover:bg-navy-700"
             >
               <Upload className="h-4 w-4 text-blue-300" />
-              Tải lên file .CSV
+              Tải lên Excel / CSV
             </button>
 
             <button
@@ -190,7 +187,6 @@ export default function BomManagerPage() {
 
       <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
         {rows.length === 0 ? (
-          /* Empty State Upload Card */
           <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-white px-6 py-16 text-center shadow-sm">
             <div className="flex h-14 w-14 items-center justify-center rounded-full bg-navy-50 text-navy-900">
               <FileSpreadsheet className="h-7 w-7" />
@@ -199,7 +195,9 @@ export default function BomManagerPage() {
               Chưa có dữ liệu BOM để phân tích
             </h2>
             <p className="mt-1.5 max-w-md text-sm text-slate-500">
-              Chọn file <code className="font-mono text-xs">.csv</code> có cột{" "}
+              Chọn file Excel (<code className="font-mono text-xs">.xlsx</code>,{" "}
+              <code className="font-mono text-xs">.xls</code>) hoặc{" "}
+              <code className="font-mono text-xs">.csv</code> có cột{" "}
               <code className="font-mono text-xs font-semibold">MPN</code> (tùy
               chọn{" "}
               <code className="font-mono text-xs">Designator</code>,{" "}
@@ -213,7 +211,7 @@ export default function BomManagerPage() {
                 className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
               >
                 <Upload className="h-4 w-4" />
-                Chọn file CSV từ máy
+                Chọn file Excel / CSV từ máy
               </button>
               <button
                 type="button"
@@ -227,7 +225,6 @@ export default function BomManagerPage() {
           </div>
         ) : (
           <>
-            {/* Top Report Grid: Pie Chart + Summary Stats */}
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
               <div className="lg:col-span-2">
                 <BomLifecyclePieChart rows={rows} />
@@ -288,7 +285,6 @@ export default function BomManagerPage() {
               </div>
             </div>
 
-            {/* Detailed BOM Table */}
             <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
               <div className="border-b border-slate-200 bg-slate-50 px-5 py-3.5">
                 <h2 className="text-sm font-bold text-navy-900">
