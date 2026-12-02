@@ -2,10 +2,24 @@ import * as XLSX from "xlsx";
 import { mockParts } from "@/data/mockParts";
 import { ElectronicPart, LifecycleStatus } from "@/types/part";
 
+export interface BomColumnMapping {
+  mpnCol: number;
+  designatorCol: number;
+  qtyCol: number;
+  mfgCol: number;
+}
+
+export interface ParsedBomSheet {
+  headers: string[];
+  dataRows: string[][];
+  mapping: BomColumnMapping;
+}
+
 export interface BomAnalysisRow {
   lineNumber: number;
   designator: string;
   inputMpn: string;
+  inputMfg: string;
   quantity: number;
   matchedPart: ElectronicPart | null;
   status: LifecycleStatus | "Not Found";
@@ -23,21 +37,18 @@ R1-R8,RC0603FR-0710KL,8
 U7,LM358DR,2
 J1,CUSTOM-CONN-01,1`;
 
-const MPN_HEADER_KEYWORDS = [
-  "mpn",
-  "part number",
-  "part_number",
-  "partnumber",
-  "part no",
-  "part #",
-  "mfr part",
-  "mfr. part",
-  "mfr part number",
-  "manufacturer part",
-  "manufacturer p/n",
-  "p/n",
-  "ma linh kien",
-  "mã linh kiện",
+const INTERNAL_PN_EXCLUSIONS = [
+  "internal",
+  "company",
+  "customer",
+  "client",
+  "erp",
+  "sap",
+  "agile",
+  "oracle",
+  "house",
+  "noi bo",
+  "nội bộ",
 ];
 
 const DESIGNATOR_KEYWORDS = [
@@ -48,55 +59,148 @@ const DESIGNATOR_KEYWORDS = [
   "ref",
 ];
 
-const QTY_KEYWORDS = [
-  "quantity",
-  "qty",
-  "count",
-  "so luong",
-  "số lượng",
+const QTY_KEYWORDS = ["quantity", "qty", "count", "so luong", "số lượng"];
+
+const MFG_KEYWORDS = [
+  "manufacturer",
+  "mfg name",
+  "mfr name",
+  "mfg",
+  "mfr",
+  "brand",
+  "hang san xuat",
+  "hãng",
 ];
 
-function matchHeaderColumn(cell: string, keywords: string[]): boolean {
+function scoreMpnHeader(header: string): number {
+  const norm = header.toLowerCase().replace(/\s+/g, " ").trim();
+  if (!norm) return 0;
+
+  const isExcluded = INTERNAL_PN_EXCLUSIONS.some((ex) => norm.includes(ex));
+  if (isExcluded) {
+    return norm.includes("part") ? 5 : 0;
+  }
+
+  if (
+    norm === "mpn" ||
+    norm === "mfg part number" ||
+    norm === "mfg p/n" ||
+    norm === "mfg pn" ||
+    norm === "mfr part number" ||
+    norm === "mfr p/n" ||
+    norm === "mfr pn" ||
+    norm === "manufacturer part number" ||
+    norm === "manufacturer p/n"
+  ) {
+    return 100;
+  }
+
+  if (
+    norm.includes("mpn") ||
+    ((norm.includes("mfg") ||
+      norm.includes("mfr") ||
+      norm.includes("manufacturer")) &&
+      (norm.includes("part") || norm.includes("p/n") || norm.includes("pn")))
+  ) {
+    return 85;
+  }
+
+  if (
+    norm === "part number" ||
+    norm === "part_number" ||
+    norm === "partnumber" ||
+    norm === "part no" ||
+    norm === "part #" ||
+    norm === "p/n" ||
+    norm === "ma linh kien" ||
+    norm === "mã linh kiện"
+  ) {
+    return 40;
+  }
+
+  if (norm.includes("part number") || norm.includes("part no")) {
+    return 25;
+  }
+
+  return 0;
+}
+
+function matchKeyword(cell: string, keywords: string[]): boolean {
   const norm = cell.toLowerCase().replace(/\s+/g, " ").trim();
   if (!norm) return false;
   return keywords.some((kw) => norm === kw || norm.includes(kw));
 }
 
-function parseMatrixRows(matrix: string[][]): BomAnalysisRow[] {
+export function detectBomSheet(matrix: string[][]): ParsedBomSheet | null {
   const cleaned = matrix
     .map((row) => row.map((cell) => String(cell ?? "").trim()))
     .filter((row) => row.some((cell) => cell.length > 0));
 
-  if (cleaned.length === 0) return [];
+  if (cleaned.length === 0) return null;
 
-  let headerRowIdx = -1;
-  let mpnIdx = -1;
-  let designatorIdx = -1;
-  let qtyIdx = -1;
+  let bestHeaderRowIdx = -1;
+  let bestMpnCol = -1;
+  let bestMpnScore = 0;
 
   const scanLimit = Math.min(cleaned.length, 25);
   for (let r = 0; r < scanLimit; r++) {
     const row = cleaned[r];
-    const foundMpn = row.findIndex((c) =>
-      matchHeaderColumn(c, MPN_HEADER_KEYWORDS)
-    );
-    if (foundMpn !== -1) {
-      headerRowIdx = r;
-      mpnIdx = foundMpn;
-      designatorIdx = row.findIndex((c) =>
-        matchHeaderColumn(c, DESIGNATOR_KEYWORDS)
-      );
-      qtyIdx = row.findIndex((c) => matchHeaderColumn(c, QTY_KEYWORDS));
-      break;
+    for (let c = 0; c < row.length; c++) {
+      const score = scoreMpnHeader(row[c]);
+      if (score > bestMpnScore) {
+        bestMpnScore = score;
+        bestHeaderRowIdx = r;
+        bestMpnCol = c;
+      }
     }
   }
 
-  const startRow = headerRowIdx !== -1 ? headerRowIdx + 1 : 0;
-  if (mpnIdx === -1) {
-    mpnIdx = cleaned[0].findIndex((c) => c.length > 0);
-    if (mpnIdx === -1) mpnIdx = 0;
-  }
+  const hasExplicitHeader = bestHeaderRowIdx !== -1 && bestMpnScore > 0;
+  const headerRow = hasExplicitHeader
+    ? cleaned[bestHeaderRowIdx]
+    : cleaned[0].map((_, idx) => `Cột ${idx + 1}`);
+  const dataRows = hasExplicitHeader
+    ? cleaned.slice(bestHeaderRowIdx + 1)
+    : cleaned;
 
+  if (dataRows.length === 0) return null;
+
+  const mpnCol =
+    bestMpnCol !== -1
+      ? bestMpnCol
+      : Math.max(
+          0,
+          dataRows[0].findIndex((c) => c.length > 0)
+        );
+
+  const designatorCol = hasExplicitHeader
+    ? headerRow.findIndex((c) => matchKeyword(c, DESIGNATOR_KEYWORDS))
+    : -1;
+  const qtyCol = hasExplicitHeader
+    ? headerRow.findIndex((c) => matchKeyword(c, QTY_KEYWORDS))
+    : -1;
+  const mfgCol = hasExplicitHeader
+    ? headerRow.findIndex(
+        (c, idx) => idx !== mpnCol && matchKeyword(c, MFG_KEYWORDS)
+      )
+    : -1;
+
+  return {
+    headers: headerRow.map((h, i) => h || `Cột ${i + 1}`),
+    dataRows,
+    mapping: {
+      mpnCol,
+      designatorCol,
+      qtyCol,
+      mfgCol,
+    },
+  };
+}
+
+export function analyzeBomWithMapping(
+  sheet: ParsedBomSheet,
+  mapping: BomColumnMapping
+): BomAnalysisRow[] {
   const partLookup = new Map<string, ElectronicPart>();
   for (const part of mockParts) {
     partLookup.set(part.MPN.toLowerCase(), part);
@@ -104,14 +208,17 @@ function parseMatrixRows(matrix: string[][]): BomAnalysisRow[] {
 
   const rows: BomAnalysisRow[] = [];
 
-  for (let i = startRow; i < cleaned.length; i++) {
-    const cols = cleaned[i];
-    const rawMpn = (cols[mpnIdx] ?? "").trim();
+  for (const cols of sheet.dataRows) {
+    const rawMpn = (cols[mapping.mpnCol] ?? "").trim();
     if (!rawMpn) continue;
 
     const designator =
-      designatorIdx !== -1 ? (cols[designatorIdx] ?? "-") || "-" : "-";
-    const rawQty = qtyIdx !== -1 ? Number(cols[qtyIdx]) : 1;
+      mapping.designatorCol !== -1
+        ? (cols[mapping.designatorCol] ?? "-") || "-"
+        : "-";
+    const inputMfg =
+      mapping.mfgCol !== -1 ? (cols[mapping.mfgCol] ?? "").trim() : "";
+    const rawQty = mapping.qtyCol !== -1 ? Number(cols[mapping.qtyCol]) : 1;
     const quantity = Number.isFinite(rawQty) && rawQty > 0 ? rawQty : 1;
 
     const matchedPart = partLookup.get(rawMpn.toLowerCase()) ?? null;
@@ -120,6 +227,7 @@ function parseMatrixRows(matrix: string[][]): BomAnalysisRow[] {
       lineNumber: rows.length + 1,
       designator,
       inputMpn: rawMpn,
+      inputMfg,
       quantity,
       matchedPart,
       status: matchedPart ? matchedPart.LifecycleStatus : "Not Found",
@@ -163,21 +271,29 @@ function detectDelimiter(headerLine: string): string {
   return ",";
 }
 
-export function parseBomCsv(csvText: string): BomAnalysisRow[] {
+export function parseBomCsvSheet(csvText: string): ParsedBomSheet | null {
   const lines = csvText
     .replace(/^\uFEFF/, "")
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter((l) => l.length > 0);
 
-  if (lines.length === 0) return [];
+  if (lines.length === 0) return null;
 
   const delimiter = detectDelimiter(lines[0]);
   const matrix = lines.map((line) => splitDelimitedLine(line, delimiter));
-  return parseMatrixRows(matrix);
+  return detectBomSheet(matrix);
 }
 
-export async function parseBomFile(file: File): Promise<BomAnalysisRow[]> {
+export function parseBomCsv(csvText: string): BomAnalysisRow[] {
+  const sheet = parseBomCsvSheet(csvText);
+  if (!sheet) return [];
+  return analyzeBomWithMapping(sheet, sheet.mapping);
+}
+
+export async function parseBomFileToSheet(
+  file: File
+): Promise<ParsedBomSheet | null> {
   const lowerName = file.name.toLowerCase();
   const isExcel =
     lowerName.endsWith(".xlsx") ||
@@ -195,14 +311,14 @@ export async function parseBomFile(file: File): Promise<BomAnalysisRow[]> {
         defval: "",
         raw: false,
       });
-      const parsed = parseMatrixRows(matrix);
-      if (parsed.length > 0) {
-        return parsed;
+      const detected = detectBomSheet(matrix);
+      if (detected && detected.dataRows.length > 0) {
+        return detected;
       }
     }
-    return [];
+    return null;
   }
 
   const text = await file.text();
-  return parseBomCsv(text);
+  return parseBomCsvSheet(text);
 }
